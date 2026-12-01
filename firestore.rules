@@ -58,6 +58,13 @@ service cloud.firestore {
     match /transfers/{doc}  { allow read, write: if isMember(); }
     // Doctor details updated by executives (phone, address, timings…)
     match /docinfo/{doc}    { allow read, write: if isMember(); }
+    // New doctors requested by executives — admin approves (adds to team list) or rejects
+    match /docreq/{id} {
+      allow read:   if isAdmin() || (resource == null && isMember()) || (isMember() && resource.data.exec == myExec());
+      allow create: if isAdmin() || (isExec(request.resource.data.exec) && request.resource.data.status == 'pending');
+      allow update: if isAdmin() || (isExec(resource.data.exec) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['seen']));
+      allow delete: if isAdmin() || (isExec(resource.data.exec) && resource.data.status != 'approved');
+    }
 
     // ================= INVENTORY (Implant Product Register at /inventory) =================
     // Staff list: only inventory admins change it; everyone can read their own entry

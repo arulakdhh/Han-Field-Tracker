@@ -528,13 +528,13 @@ function vVisits(bd){
   const vis=visits.filter(v=>rows.some(r=>r.exec.id===v.execId));
   const info=rows.map(r=>{const hs=bd[key(r.exec.id,r.doc.id)]||[];return {...r,hs,l:hs[hs.length-1],nm:nextMeet(r.exec,r.doc,hs),zone:zoneOf(r.doc)}});
   const due=info.filter(x=>x.nm&&x.nm.date<=t).length;
-  let h=transferBanner()+`<div class="stats">
+  let h=transferBanner()+docReqBanner()+`<div class="stats">
     <div class="stat"><b>${rows.length}</b><span>${canAdmin?"Doctors":"My doctors"}</span></div>
     <div class="stat"><b>${info.filter(x=>!x.l).length}</b><span>Not met yet</span></div>
     <div class="stat"><b>${vis.filter(v=>v.date===t).length}</b><span>Meetups today</span></div>
     <div class="stat"><b>${info.filter(x=>x.nm&&x.nm.date===addDays(t,1)).length}</b><span>Meetings tomorrow</span></div>
     <div class="stat"><b style="color:${due?"var(--red)":"inherit"}">${due}</b><span>Due / overdue</span></div></div>`;
-  h+=`<h2>${canAdmin?"All doctors":"My doctors · "+esc(execById(me).name)}</h2>
+  h+=`<div class="row" style="align-items:center;margin:0 0 6px"><h2 class="grow" style="margin:0">${canAdmin?"All doctors":"My doctors · "+esc(execById(me).name)}</h2>${!canAdmin&&canWrite&&db?`<button class="btn pri sm" id="drNew">+ Add new doctor</button>`:""}</div>
   <div class="row" style="margin-bottom:12px">
     <input type="search" id="q" class="grow" placeholder="Search doctor, hospital, area…" value="${esc(filt.q)}" style="min-width:180px;flex:1">
     ${canAdmin?`<select id="dExec" style="max-width:220px"><option value="all">All executives</option>${master.executives.map(e=>`<option value="${esc(e.id)}">${esc(e.id)} · ${esc(e.name)}</option>`).join("")}</select>`:""}
@@ -871,7 +871,7 @@ function bindView(){
   on("#xP","click",()=>meetupPdf(reportRows()));
   on("#imp","change",importFile);
   on("#sendAll","click",()=>openSendAll(briefCache,filt.brDate));
-  bindTransfers(); if(view==="activity")bindActivity(); if(view==="orders")bindOrders(); if(view==="quotes")bindQuotes(); if(view==="gquotes")bindGQuotes(); if(view==="setup")bindQuoteSetup();
+  bindTransfers(); bindDocReqs(); if(view==="activity")bindActivity(); if(view==="orders")bindOrders(); if(view==="quotes")bindQuotes(); if(view==="gquotes")bindGQuotes(); if(view==="setup")bindQuoteSetup();
   on("#tpl","click",downloadTemplate);
   on("#rstOpen","click",openReset);
   on("#aGo","click",addOne);
@@ -1150,8 +1150,8 @@ let saving=false;
 async function saveMaster(msg){
   if(!db)return toast("Database unavailable");
   if(saving)return; saving=true;
-  try{await db.doc("config/master").set({executives:master.executives,...(master.theme?{theme:master.theme}:{}),...(master.quote?{quote:master.quote}:{}),updated:Date.now()});toast(msg||"Saved");fixMe()}
-  catch(e){toast(e.code==="invalid_argument"?"Only the owner can change the team list":"Couldn't save ("+e.code+")")}
+  try{await db.doc("config/master").set({executives:master.executives,...(master.theme?{theme:master.theme}:{}),...(master.quote?{quote:master.quote}:{}),updated:Date.now()});toast(msg||"Saved");fixMe();return true}
+  catch(e){toast(e.code==="invalid_argument"?"Only the owner can change the team list":"Couldn't save ("+e.code+")");return false}
   finally{saving=false;render()}
 }
 
@@ -1493,6 +1493,103 @@ function bindTransferForm(e,d,reopen){
   };
 }
 
+/* ---------- new doctor requests (executive adds → admin approves) ---------- */
+let docreqs=[];
+function startDocReqSubs(){
+  try{
+    const q=canAdmin?db.collection("docreq"):db.collection("docreq").where("exec","==",actor().id);
+    q.onSnapshot(s=>{docreqs=s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));render()},()=>{});
+  }catch(e){}
+}
+function drLine(r){return `${esc(r.doctor)}<span class="muted"> · ${esc(r.hospital)}${r.area?" · "+esc(r.area):""}${r.speciality?" · "+esc(r.speciality):""}</span>`}
+function docReqBanner(){
+  const pend=docreqs.filter(r=>r.status==="pending"&&(canAdmin||r.exec===me));
+  const recent=canAdmin?[]:docreqs.filter(r=>r.exec===me&&r.status!=="pending"&&(Date.now()-(r.decidedAt||0))<7*864e5&&!r.seen);
+  if(!pend.length&&!recent.length)return "";
+  return `<div class="card" style="margin-bottom:16px;border-color:#bcd7ee;background:#f3f8fd">
+    <b>🩺 New doctor requests${canAdmin?` (${pend.length})`:""}</b>
+    ${canAdmin?`<div class="small muted" style="margin-top:2px">Executives asked to add these doctors. Approve to add them to the executive's list.</div>`:""}
+    ${pend.map(r=>`<div class="row" style="margin-top:10px;padding-top:10px;border-top:1px solid #d6e6f4">
+      <div class="grow small">${canAdmin?`<b>${esc(r.execName||r.exec)}</b> <span class="mono muted">${esc(r.exec)}</span> wants to add<br>`:"⏳ Waiting for admin approval: "}<b>${drLine(r)}</b>${r.note?`<div class="muted">Note: ${esc(r.note)}</div>`:""}<div class="muted">${esc(fmtDs(ymd(new Date(r.createdAt))))} ${esc(hm(r.createdAt))}</div></div>
+      ${canAdmin?`<button class="btn pri sm" data-drrev="${esc(r.id)}">Review</button>`:(canWrite?`<button class="btn sm" data-drcan="${esc(r.id)}">Cancel</button>`:"")}</div>`).join("")}
+    ${recent.map(r=>`<div class="row small" style="margin-top:10px;padding-top:10px;border-top:1px solid #d6e6f4"><div class="grow">${r.status==="approved"?`✅ <b>${esc(r.doctor)}</b> was approved and added to your list. You can now schedule meetings.`:r.status==="rejected"?`✖ <b>${esc(r.doctor)}</b> (${esc(r.hospital)}) was not approved.${r.reason?` <span class="muted">Reason: ${esc(r.reason)}</span>`:""}`:`<b>${esc(r.doctor)}</b>: request ${esc(r.status)}.`}</div>${canWrite?`<button class="btn sm" data-drok="${esc(r.id)}">OK</button>`:""}</div>`).join("")}
+  </div>`;
+}
+function bindDocReqs(){
+  const nb=$("#drNew"); if(nb)nb.onclick=()=>openDocReq();
+  document.querySelectorAll("[data-drrev]").forEach(b=>b.onclick=()=>openDocReq(docreqs.find(r=>r.id===b.dataset.drrev)));
+  document.querySelectorAll("[data-drcan]").forEach(b=>b.onclick=async()=>{b.disabled=true;const r=docreqs.find(x=>x.id===b.dataset.drcan);
+    try{await db.doc("docreq/"+r.id).delete();logAct("doctor",`Cancelled new doctor request: ${r.doctor} (${r.hospital})`);toast("Request cancelled")}catch(e){b.disabled=false;toast("Couldn't cancel ("+(e.code||e.message)+")")}});
+  document.querySelectorAll("[data-drok]").forEach(b=>b.onclick=async()=>{b.disabled=true;const r=docreqs.find(x=>x.id===b.dataset.drok);
+    r.seen=true;render();try{if(r.status==="approved")await db.doc("docreq/"+r.id).update({seen:true});else await db.doc("docreq/"+r.id).delete()}catch(e){}});
+}
+function drFindDup(did,exceptId){
+  const row=allDoctorRows().find(x=>x.doc.id===did);
+  if(row)return `This doctor is already in ${row.exec.id===me&&!canAdmin?"your list":row.exec.name+"'s list ("+row.exec.id+")"}.`;
+  const p=docreqs.find(x=>x.id!==exceptId&&x.did===did&&x.status==="pending");
+  if(p)return `A request for this doctor is already waiting for approval.`;
+  return "";
+}
+function openDocReq(r){
+  const adm=canAdmin&&r, v=r||{};
+  const f=(k,l,ph,req,t)=>`<span class="lbl">${l}${req?" *":""}</span><input type="${t||"text"}" ${t==="tel"?'inputmode="tel"':""} id="dr_${k}" value="${esc(v[k]||"")}" placeholder="${esc(ph)}">`;
+  $("#sheet").innerHTML=`<div class="sheet-h"><div><div style="font-weight:700;font-size:16px">${adm?"🩺 Review new doctor request":"🩺 Add new doctor"}</div><div class="small" style="color:#b9cbdd">${adm?`From ${esc(v.execName||v.exec)} (${esc(v.exec)})`:"The admin approves it before it joins your list"}</div></div><button class="x" id="drX">×</button></div>
+  <div class="sheet-b">
+    ${adm?`<p class="small muted" style="margin-top:0">Check the details and correct anything if needed, then approve. You can also choose a different executive.</p>`:`<p class="small muted" style="margin-top:0">Fill in the doctor's details. After the admin approves, the doctor appears in <b>My Doctors</b> and you can schedule meetings and log meetups.</p>`}
+    ${f("doctor","Doctor name","e.g. Dr. R. Kumar",1)}${f("hospital","Hospital / clinic","e.g. Apollo Hospital, Greams Road",1)}
+    ${f("speciality","Speciality","e.g. Orthopaedics")}${f("phone","Doctor phone","e.g. 9876543210",0,"tel")}
+    ${f("area","Area / location","e.g. Velachery")}${f("address","Full address","Door no, street, area, Chennai")}
+    <span class="lbl">Zone</span><select id="dr_zone"><option value="">Auto (from area)</option>${ZONE_ORDER.filter(z=>z!=="none").map(z=>`<option value="${z}" ${v.zone===z?"selected":""}>${ZONES[z]}</option>`).join("")}</select>
+    <span class="lbl">Purchase role</span><select id="dr_role"><option value="">Not known yet</option>${Object.entries(ROLES).map(([k,l])=>`<option value="${k}" ${v.role===k?"selected":""}>${l}</option>`).join("")}</select>
+    ${adm?`<span class="lbl">Add to executive</span><select id="dr_exec">${master.executives.map(e=>`<option value="${esc(e.id)}" ${e.id===v.exec?"selected":""}>${esc(e.id)} · ${esc(e.name)}</option>`).join("")}</select>
+      ${v.note?`<div class="notice" style="margin-top:10px">Note from executive: ${esc(v.note)}</div>`:""}
+      <span class="lbl">Reason (only if rejecting)</span><input type="text" id="dr_why" placeholder="e.g. Already covered by another team">`
+     :`<span class="lbl">Note to admin (optional)</span><input type="text" id="dr_note" placeholder="e.g. Met at CME, interested in knee implants">`}
+    <div class="err" id="drErr"></div>
+    <div class="row" style="justify-content:flex-end;margin-top:14px">${adm?`<button class="btn" id="drRej" style="margin-right:auto;color:var(--red)">Reject</button>`:""}<button class="btn" id="drC">Cancel</button><button class="btn pri" id="drGo">${adm?"Approve &amp; add":"Send for approval"}</button></div>
+  </div>`;
+  $("#ov").classList.add("on"); docOpen=true;
+  const close=()=>{$("#ov").classList.remove("on");docOpen=false};
+  $("#drX").onclick=$("#drC").onclick=close;
+  const err=t=>{$("#drErr").textContent=t};
+  const read=()=>{const o={};for(const k of ["doctor","hospital","speciality","phone","area","address","zone","role"])o[k]=($("#dr_"+k).value||"").trim();return o};
+  const rj=$("#drRej"); if(rj)rj.onclick=async()=>{
+    err("");
+    const why=$("#dr_why").value.trim(); if(!why)return err("Type the reason for rejecting, so the executive knows.");
+    rj.disabled=true;
+    try{await db.doc("docreq/"+v.id).update({status:"rejected",reason:why,decidedAt:Date.now(),decidedBy:"ADMIN"});
+      logAct("doctor",`Rejected new doctor ${v.doctor} (${v.hospital}) from ${v.execName||v.exec} – ${why}`);toast("Request rejected");close()}
+    catch(e){rj.disabled=false;err("Couldn't save ("+(e.code||e.message)+")")}
+  };
+  $("#drGo").onclick=async()=>{
+    err(""); const o=read();
+    if(!o.doctor||!o.hospital)return err("Doctor name and hospital are required.");
+    if(o.phone&&o.phone.replace(/\D/g,"").length<8)return err("Check the phone number.");
+    const did=slug(o.doctor+"-"+o.hospital), dup=drFindDup(did,v.id); if(dup)return err(dup);
+    const g=$("#drGo"); g.disabled=true;
+    const d={id:did,doctor:o.doctor,hospital:o.hospital,area:o.area,speciality:o.speciality,phone:o.phone,role:o.role};
+    if(o.address)d.address=o.address; if(o.zone)d.zone=o.zone;
+    try{
+      if(adm){
+        const ex=execById($("#dr_exec").value); if(!ex){g.disabled=false;return err("Choose the executive.")}
+        const old=master.executives, copy=JSON.parse(JSON.stringify(old));
+        copy.find(e=>e.id===ex.id).doctors=[...(copy.find(e=>e.id===ex.id).doctors||[]),d];
+        master.executives=copy;
+        const ok=await saveMaster(`${o.doctor} added to ${ex.name}`);
+        if(!ok){master.executives=old;g.disabled=false;return err("Couldn't add the doctor to the team list.")}
+        await db.doc("docreq/"+v.id).update({status:"approved",doctor:o.doctor,hospital:o.hospital,did,approvedExec:ex.id,decidedAt:Date.now(),decidedBy:"ADMIN"});
+        logAct("doctor",`Approved new doctor ${o.doctor} (${o.hospital}) for ${ex.name}`);
+        close();
+      }else{
+        const e=execById(me);
+        await db.collection("docreq").add({...o,did,note:($("#dr_note").value||"").trim(),exec:e.id,execName:e.name,status:"pending",createdAt:Date.now()});
+        logAct("doctor",`Requested new doctor ${o.doctor} (${o.hospital})`);
+        toast("Sent to admin for approval");close();
+      }
+    }catch(x){g.disabled=false;err("Couldn't save ("+(x.code||x.message)+")")}
+  };
+}
+
 /* ---------- send all reminders ---------- */
 let sendState=null;
 function meetBlock(r,i){
@@ -1677,6 +1774,12 @@ function helpBody(){
     <li>A <b>Doctor handover requests</b> box appears at the top of <b>My Doctors</b>.</li>
     <li><b>Accept:</b> the doctor joins your list with all past meetups.</li>
     <li><b>Decline:</b> the doctor stays with the other executive, who sees that you declined.</li></ol>`)+
+  s("4a. Adding a new doctor",`<p style="margin:0 0 6px">Met a doctor who is not in your list? Add them yourself — the admin approves first.</p><ol style="margin:0;padding-left:20px">
+    <li><b>My Doctors</b> → <b>+ Add new doctor</b>.</li>
+    <li>Fill the doctor name, hospital and other details you know → <b>Send for approval</b>.</li>
+    <li>You see <b>"Waiting for admin approval"</b> at the top. Tap <b>Cancel</b> if you change your mind.</li>
+    <li>Once approved, the doctor appears in <b>My Doctors</b> — open it to <b>Schedule meeting</b> and add meetups.</li>
+    <li>If the admin rejects it, you see the reason.</li></ol>`)+
   s("5. Updating doctor details",`<p style="margin:0">Open a doctor → <b>✏️ Edit doctor info</b> to fill in or correct the phone, speciality, area, address, email, clinic timings, best time to visit and notes. Doctors with missing details show <b>⚠️ Info pending</b>; use the status filter <b>Info pending</b> in My Doctors to find them. To change a doctor's name or hospital, ask your admin.</p>`)+
   s("6. Recording an order",`<p style="margin:0 0 6px">When you save a meetup as <b>Positive</b>, the order form opens. You can also open a doctor → <b>💰 New order</b>, or <b>My Orders</b> → <b>+ New order</b>.</p><ol style="margin:0;padding-left:20px">
     <li>Enter the <b>order title</b>, <b>products</b> (quantity + unit price, total adds up) and the <b>doctor's estimated amount</b>.</li>
@@ -1942,7 +2045,7 @@ function infoMissing(d){const m=[];if(!String(d.phone||"").trim())m.push("phone"
 function ensureExtraSubs(){
   if(extraStarted||!db||!uid||!loggedIn())return; extraStarted=true;
   db.collection("docinfo").onSnapshot(s=>{const m={};s.docs.forEach(d=>m[d.id]=d.data());infoMap=m;render()},()=>{});
-  startQuoteSubs(); startGenSubs();
+  startQuoteSubs(); startGenSubs(); startDocReqSubs();
   watchOrders(uid); if(canAdmin)db.collection("orders").onSnapshot(s=>{s.docs.forEach(d=>watchOrders(d.id))},()=>{});
 }
 function openDocInfo(execId,docId){
