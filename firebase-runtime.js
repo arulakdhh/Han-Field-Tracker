@@ -1,5 +1,5 @@
 /* =====================================================================
-   FIREBASE RUNTIME – Dr. Han Field Sales (GitHub Pages version)
+   FIREBASE RUNTIME – D Field (GitHub Pages version)
    ---------------------------------------------------------------------
    Connects the app to YOUR Firebase project:
      • Firestore  = database (same structure as the claude.ai version)
@@ -136,7 +136,7 @@ function vLogin(){
   }
   let msg="";try{msg=sessionStorage.getItem("han_msg")||"";sessionStorage.removeItem("han_msg")}catch(e){}
   return `<div class="card login"><img class="lg-i" src="${icon}" alt=""><h3>Login</h3>
-    <p class="small muted" style="margin:0">Dr. Han Healthcare · Field Sales</p>
+    <p class="small muted" style="margin:0">D Field · Dr. Han Healthcare</p>
     <label class="f">User ID</label><input type="text" id="lgId" autocomplete="username" placeholder="e.g. DHH01" style="text-transform:uppercase">
     <div class="hello" id="lgName"></div>
     <label class="f" style="margin-top:6px">Password</label><input type="password" id="lgPw" autocomplete="current-password">
