@@ -282,6 +282,8 @@ body[data-theme="midnight"] .qres{background:#111827}
     <a href="#orders" data-v="orders">Orders</a>
     <a href="#quotes" data-v="quotes">Quotations</a>
     <a href="#gquotes" data-v="gquotes">General Quotations</a>
+    <a href="#dues" data-v="dues">Dues &amp; Statements</a>
+    <a href="#qgst" data-v="qgst">GST Summary</a>
     <a href="#help" data-v="help">Help</a>
     <a href="#briefings" data-v="briefings">WhatsApp Briefings<span class="n" id="brN" hidden></span></a>
     <a href="#reports" data-v="reports">Reports &amp; Export</a>
@@ -434,7 +436,7 @@ $("#execSel").addEventListener("change",e=>{me=e.target.value;try{localStorage.s
 
 /* ---------- routing ---------- */
 const ADMIN_VIEWS=["briefings","reports","activity","convert","setup"];
-function route(){syncRole();const h=(location.hash||"").slice(1);view=["visits","followups","orders","quotes","gquotes","help","briefings","reports","activity","convert","setup"].includes(h)?h:"visits";if(!canAdmin&&ADMIN_VIEWS.includes(view))view="visits";render()}
+function route(){syncRole();const h=(location.hash||"").slice(1);view=["visits","followups","orders","quotes","gquotes","dues","qgst","help","briefings","reports","activity","convert","setup"].includes(h)?h:"visits";if(!canAdmin&&ADMIN_VIEWS.includes(view))view="visits";render()}
 window.addEventListener("hashchange",route);
 
 /* ---------- render ---------- */
@@ -476,6 +478,8 @@ function render(){
   else if(view==="orders")h+=vOrders();
   else if(view==="quotes")h+=vQuotes();
   else if(view==="gquotes")h+=vGQuotes();
+  else if(view==="dues")h+=window.HanDues?HanDues.vDues():"";
+  else if(view==="qgst")h+=window.HanDues?HanDues.vQgst():"";
   else h+=vSetup();
   $("#main").innerHTML=h;
   bindView(); afterRender(); ensureExtraSubs();
@@ -2962,7 +2966,10 @@ function exportGQuotes(){
   XLSX.utils.book_append_sheet(wb,ws,"General quotations");save(`HAN_General_Quotations_${today()}.xlsx`,new Blob([XLSX.write(wb,{bookType:"xlsx",type:"array"})]));
 }
 
+/* bridges for dues.js (dues & statements, quotation GST summary) */
+window.__fieldDb=()=>(db&&uid&&loggedIn()?db:null);window.__fieldView=()=>view;window.__fieldAdmin=()=>canAdmin;window.__fieldGquotes=()=>gquotes;window.__fieldQStatus=()=>Q_STATUS;window.__fieldExecs=()=>master.executives||[];
 </script>
+<script src="dues.js?v=1"></script>
 <script src="firebase-runtime.js"></script>
 </body>
 </html>
