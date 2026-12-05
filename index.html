@@ -2369,7 +2369,7 @@ function loadQuoteLib(){
   if(window.HanQuote&&window.jspdf)return Promise.resolve(window.HanQuote);
   if(qLib)return qLib;
   const add=src=>new Promise((ok,no)=>{const s=document.createElement("script");s.src=src;s.onload=ok;s.onerror=()=>no(new Error("Couldn't load "+src));document.head.appendChild(s)});
-  qLib=(window.HanQuote?Promise.resolve():add("quote-pdf.js?v=20261118")).then(()=>{if(!window.HanQuote)throw new Error("Quotation module missing");return window.HanQuote}).catch(e=>{qLib=null;throw e});
+  qLib=(window.HanQuote?Promise.resolve():add("quote-pdf.js?v=20261205")).then(()=>{if(!window.HanQuote)throw new Error("Quotation module missing");return window.HanQuote}).catch(e=>{qLib=null;throw e});
   return qLib;
 }
 function qCompany(){
@@ -2485,14 +2485,30 @@ function openQuote(id){
   });
 }
 function stripQ(q){const o={...q};delete o.id;return o}
+/* ---------- GST controls shared by both quotation forms ----------
+   Each product's own rate (default) · All products at 5% · Same GST % for every product (typed),
+   plus "GST at 5%": a separate 5% of the taxable value added on top. */
+function gstUi(P,o){o=o||{};const on=!("gstOn" in o)||o.gstOn,mode=o.gstMode||("gstOn" in o&&o.gstOn?"all":"line");
+  return `<div style="margin-top:10px"><div class="row" style="gap:8px;align-items:center;flex-wrap:wrap">
+    <label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="${P}GstOn" ${on?"checked":""}> Add GST</label>
+    <select id="${P}GstMode" style="max-width:260px"><option value="line" ${mode==="line"?"selected":""}>Each product's own rate</option><option value="five" ${mode==="five"?"selected":""}>All products at 5%</option><option value="all" ${mode==="all"?"selected":""}>Same GST % for every product</option></select>
+    <input type="tel" inputmode="decimal" id="${P}GstPct" value="${mode==="all"&&o.gstPct?esc(o.gstPct):""}" placeholder="%" style="width:70px" ${mode==="all"?"":"hidden"}></div>
+    <label class="small" style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" id="${P}X5" ${o.extra5?"checked":""}> Add GST at 5% (separate amount, on top of product GST)</label></div>`}
+function gstRead(P,o){const on=$("#"+P+"GstOn").checked,mode=$("#"+P+"GstMode").value;$("#"+P+"GstPct").hidden=mode!=="all";
+  if(!on){o.gstOn=false;o.gstPct=""}else if(mode==="line"){o.gstOn=true;o.gstMode="line";o.gstPct=""}else if(mode==="five"){o.gstOn=true;o.gstMode="five";o.gstPct=5}else{o.gstOn=true;o.gstMode="all";o.gstPct=+($("#"+P+"GstPct").value||"").replace(/[^\d.]/g,"")||0}
+  o.extra5=$("#"+P+"X5").checked;return o}
 function qTotalsHtml(t,o,lbl){
   const r=[[`Gross value (${lbl||"MRP"} × qty)`,inr2(t.amount)]];
   if(o.hospOn)r.push([`Less: Hospital discount @ ${+o.hospPct}%`,"− "+inr2(t.hospDisc)]);
   if(o.surgOn)r.push([`Less: Surgeon discount @ ${+o.surgPct}%`,"− "+inr2(t.surgDisc)]);
-  const g=r2q((t.cgst||0)+(t.sgst||0)+(t.igst||0)); if(g)r.push(["Add: GST",inr2(g)]);
+  const g=r2q((t.cgst||0)+(t.sgst||0)+(t.igst||0)),br=(t.byRate||[]).filter(b=>b.cgst+b.sgst+b.igst>0),pc=v=>(+v)+"%";
+  if(g&&t.extraGst)r.push([`Add: GST (${br.map(b=>pc(b.rate)).join(" & ")}${br.length>1?" as per product":""})`,inr2(g)]);
+  else if(g&&br.length)br.forEach(b=>r.push([`Add: GST @ ${pc(b.rate)}`,inr2(r2q(b.cgst+b.sgst+b.igst))]));
+  else if(g)r.push(["Add: GST",inr2(g)]);
+  if(t.extraGst)r.push(["Add: GST @ 5% (separate)",inr2(t.extraGst)]);
   if(t.roundOff)r.push(["Round off",inr2(t.roundOff)]);
   return `<table style="width:100%;font-size:14px">${r.map(([a,b])=>`<tr><td class="muted">${a}</td><td style="text-align:right">${b}</td></tr>`).join("")}
-    <tr><td style="padding-top:6px"><b>Grand total${g?" (incl. GST)":""}</b></td><td style="text-align:right;padding-top:6px"><b style="font-size:18px;color:var(--navy)">${inr2(t.grand)}</b></td></tr></table>`;
+    <tr><td style="padding-top:6px"><b>Grand total${g||t.extraGst?" (incl. GST)":""}</b></td><td style="text-align:right;padding-top:6px"><b style="font-size:18px;color:var(--navy)">${inr2(t.grand)}</b></td></tr></table>`;
 }
 
 /* ---------- quotation form ---------- */
@@ -2532,7 +2548,7 @@ async function openQuoteForm(q,docId){
       <label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="qfSo" ${qForm.opts.surgOn?"checked":""}> Surgeon discount %</label>
       <input type="tel" inputmode="decimal" id="qfSp" value="${v(qForm.opts.surgPct)}" placeholder="0">
     </div>
-    <label class="small" style="display:flex;gap:6px;align-items:center;margin-top:10px"><input type="checkbox" id="qfGstOn" ${qForm.gst?"checked":""}> Add GST (each product's own rate)</label>
+    ${gstUi("qf",q?q.opts:null)}
     <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px;margin-top:6px">
       <div><span class="lbl">Quotation date</span><input type="date" id="qfDate" value="${v(q?q.date:today())}"></div>
       <div><span class="lbl">Valid until</span><input type="date" id="qfValid" value="${v(q?q.validUntil:vu)}"></div>
@@ -2583,7 +2599,7 @@ async function openQuoteForm(q,docId){
     });
   };
   pick.oninput=drawRes; pick.onfocus=drawRes;
-  ["qfHo","qfHp","qfSo","qfSp","qfGstOn","qfGst","qfPct","qfPctOn"].forEach(id=>{const x=$("#"+id);x.oninput=x.onchange=()=>{if(id==="qfHp"&&x.value)$("#qfHo").checked=true;if(id==="qfSp"&&x.value)$("#qfSo").checked=true;if(id==="qfPct")$("#qfPctOn").checked=!!x.value.trim();(id==="qfPct"||id==="qfPctOn")?drawLines():drawTot()}});
+  ["qfHo","qfHp","qfSo","qfSp","qfGstOn","qfGstMode","qfGstPct","qfX5","qfGst","qfPct","qfPctOn"].forEach(id=>{const x=$("#"+id);x.oninput=x.onchange=()=>{if(id==="qfHp"&&x.value)$("#qfHo").checked=true;if(id==="qfSp"&&x.value)$("#qfSo").checked=true;if(id==="qfPct")$("#qfPctOn").checked=!!x.value.trim();(id==="qfPct"||id==="qfPctOn")?drawLines():drawTot()}});
   drawLines();
   $("#qfSave").onclick=()=>saveQuote(false);
   $("#qfGo").onclick=()=>saveQuote(true);
@@ -2593,8 +2609,7 @@ function qPriced(){const pct=qPct();return qForm.lines.map(l=>{const base=gBase(
 function qOpts(){
   const ho=$("#qfHo").checked, so=$("#qfSo").checked;
   const o={hospOn:ho,hospPct:ho?(+$("#qfHp").value.replace(/[^\d.]/g,"")||0):"",surgOn:so,surgPct:so?(+$("#qfSp").value.replace(/[^\d.]/g,"")||0):""};
-  if(!$("#qfGstOn").checked){o.gstOn=false;o.gstPct=""}
-  return o;
+  return gstRead("qf",o);
 }
 function qIntra(){const g=($("#qfGst")?.value||"").trim();const s=g?g.slice(0,2):"33";return !s||s==="33"}
 function discEff(o){const h=o.hospOn?(+o.hospPct||0):0,s=o.surgOn?(+o.surgPct||0):0;return r2q(100-(100-h)*(100-s)/100)}
@@ -2606,6 +2621,7 @@ async function saveQuote(withPdf){
   if(F.lines.some(l=>!(+l.qty>0)))return err.textContent="Every product needs a quantity of at least 1.";
   const priced=qPriced(); if(priced.some(l=>!(l.base>0)))return err.textContent="One product has no Rate in the inventory. Remove it.";
   const o=qOpts();
+  if(o.gstOn&&o.gstMode==="all"&&!(o.gstPct>0))return err.textContent="Same GST % for every product: enter the GST %.";
   if(o.hospOn&&!(o.hospPct>0))return err.textContent="Hospital discount is ticked: enter the %, or untick it.";
   if(o.surgOn&&!(o.surgPct>0))return err.textContent="Surgeon discount is ticked: enter the %, or untick it.";
   const de=discEff(o);
@@ -2849,7 +2865,7 @@ async function openGForm(q){
       <label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="gfSo" ${q&&q.opts&&q.opts.surgOn?"checked":""}> Surgeon discount %</label>
       <input type="tel" inputmode="decimal" id="gfSp" value="${v(q&&q.opts&&q.opts.surgOn?q.opts.surgPct:"")}" placeholder="0">
     </div>
-    <label class="small" style="display:flex;gap:6px;align-items:center;margin-top:10px"><input type="checkbox" id="gfGstOn" ${q&&q.opts&&q.opts.gstOn===false?"":"checked"}> Add GST (each product's own rate)</label>
+    ${gstUi("gf",q?q.opts:null)}
     <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px;margin-top:6px">
       <div><span class="lbl">Quotation date</span><input type="date" id="gfDate" value="${v(edit?q.date:today())}"></div>
       <div><span class="lbl">Valid until</span><input type="date" id="gfValid" value="${v(edit?q.validUntil:addDays(today(),qCfg().validDays))}"></div>
@@ -2890,7 +2906,7 @@ async function openGForm(q){
       else gForm.lines.push({mat:p.mat,pid:p.mat,desc:p.desc,hsn:p.hsn||"",uom:p.uom||"",qty:1,gstRate:+p.gst||0,discPct:0,remarks:""});
       pick.value="";res.hidden=true;drawLines();toast("Added: "+p.desc.slice(0,40))})};
   pick.oninput=drawRes; pick.onfocus=drawRes;
-  ["gfPct","gfPctOn","gfGstOn","gfGst","gfHo","gfHp","gfSo","gfSp"].forEach(id=>{const x=$("#"+id);x.oninput=x.onchange=()=>{if(id==="gfPct")$("#gfPctOn").checked=!!x.value.trim();if(id==="gfHp")$("#gfHo").checked=!!x.value.trim();if(id==="gfSp")$("#gfSo").checked=!!x.value.trim();(id==="gfPct"||id==="gfPctOn")?drawLines():drawTot()}});
+  ["gfPct","gfPctOn","gfGstOn","gfGstMode","gfGstPct","gfX5","gfGst","gfHo","gfHp","gfSo","gfSp"].forEach(id=>{const x=$("#"+id);x.oninput=x.onchange=()=>{if(id==="gfPct")$("#gfPctOn").checked=!!x.value.trim();if(id==="gfHp")$("#gfHo").checked=!!x.value.trim();if(id==="gfSp")$("#gfSo").checked=!!x.value.trim();(id==="gfPct"||id==="gfPctOn")?drawLines():drawTot()}});
   drawLines();
   $("#gfSave").onclick=()=>saveGQuote(false,priced,pct);
   $("#gfGo").onclick=()=>saveGQuote(true,priced,pct);
@@ -2898,8 +2914,7 @@ async function openGForm(q){
 function gOpts(){
   const num=id=>+($(id).value||"").replace(/[^\d.]/g,"")||0, ho=$("#gfHo").checked, so=$("#gfSo").checked;
   const o={hospOn:ho,hospPct:ho?num("#gfHp"):"",surgOn:so,surgPct:so?num("#gfSp"):""};
-  if(!$("#gfGstOn").checked){o.gstOn=false;o.gstPct=""}
-  return o;
+  return gstRead("gf",o);
 }
 function gIntra(){const g=($("#gfGst")?.value||"").trim();const s=g?g.slice(0,2):"33";return !s||s==="33"}
 async function saveGQuote(withPdf,priced,pct){
@@ -2914,6 +2929,7 @@ async function saveGQuote(withPdf,priced,pct){
   const date=$("#gfDate").value||today(), valid=$("#gfValid").value||addDays(date,qCfg().validDays);
   if(valid<date)return err.textContent="'Valid until' is before the quotation date.";
   const o=gOpts();
+  if(o.gstOn&&o.gstMode==="all"&&!(o.gstPct>0))return err.textContent="Same GST % for every product: enter the GST %.";
   if(o.hospOn&&!(o.hospPct>0))return err.textContent="Hospital discount is ticked: enter the %, or untick it.";
   if(o.surgOn&&!(o.surgPct>0))return err.textContent="Surgeon discount is ticked: enter the %, or untick it.";
   if(discEff(o)>=100)return err.textContent="The discount can't be 100% or more.";

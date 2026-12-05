@@ -36,14 +36,20 @@ function calcLine(l, intra, o) {
   o = o || {}; const hp = o.hospOn ? (+o.hospPct || 0) : 0, sp = o.surgOn ? (+o.surgPct || 0) : 0;
   const gross = r2(l.qty * l.rate); const disc = r2(gross * (l.discPct || 0) / 100); const amount = r2(gross - disc);
   const hospDisc = r2(amount * hp / 100); const surgDisc = r2((amount - hospDisc) * sp / 100); const taxable = r2(amount - hospDisc - surgDisc);
-  const g = ("gstOn" in o) ? (o.gstOn ? (+o.gstPct || 0) : 0) : (l.gstRate || 0); let cgst = 0, sgst = 0, igst = 0;
+  // GST: each product's own rate ("line", the default), every product at 5% ("five"), or one typed % for all ("all").
+  // Older quotations: gstOn true with gstPct = one % for all; no gstOn = each product's own rate.
+  const g = ("gstOn" in o) ? (o.gstOn ? (o.gstMode === "line" ? (+l.gstRate || 0) : o.gstMode === "five" ? 5 : (+o.gstPct || 0)) : 0) : (+l.gstRate || 0); let cgst = 0, sgst = 0, igst = 0;
   if (intra) { cgst = r2(taxable * g / 200); sgst = r2(taxable * g / 200); } else igst = r2(taxable * g / 100);
   return { gstRate: g, gross, disc, amount, hospDisc, surgDisc, taxable, cgst, sgst, igst, total: r2(taxable + cgst + sgst + igst) };
 }
 function calcDoc(lines, intra, type, o) {
   const t = { qty: 0, gross: 0, disc: 0, amount: 0, hospDisc: 0, surgDisc: 0, taxable: 0, cgst: 0, sgst: 0, igst: 0 };
-  for (const l of lines) { const c = calcLine(l, intra, o); t.qty += l.qty; for (const k of ["gross", "disc", "amount", "hospDisc", "surgDisc", "taxable", "cgst", "sgst", "igst"]) t[k] = r2(t[k] + c[k]); }
-  const exact = r2(t.taxable + t.cgst + t.sgst + t.igst); t.grand = Math.round(exact); t.roundOff = r2(t.grand - exact); t.exact = exact;
+  const by = {};
+  for (const l of lines) { const c = calcLine(l, intra, o); t.qty += l.qty; for (const k of ["gross", "disc", "amount", "hospDisc", "surgDisc", "taxable", "cgst", "sgst", "igst"]) t[k] = r2(t[k] + c[k]);
+    if (c.cgst + c.sgst + c.igst > 0) { const b = by[c.gstRate] = by[c.gstRate] || { rate: c.gstRate, taxable: 0, cgst: 0, sgst: 0, igst: 0 }; for (const k of ["taxable", "cgst", "sgst", "igst"]) b[k] = r2(b[k] + c[k]); } }
+  t.byRate = Object.values(by).sort((a, b) => a.rate - b.rate);
+  t.extraGst = o && o.extra5 ? r2(t.taxable * 5 / 100) : 0;   // "GST at 5%": a separate 5% of the taxable value, added on top
+  const exact = r2(t.taxable + t.cgst + t.sgst + t.igst + t.extraGst); t.grand = Math.round(exact); t.roundOff = r2(t.grand - exact); t.exact = exact;
   return t;
 }
 function inWords(n) {
@@ -103,7 +109,10 @@ function buildPdf(d) {
   const docDisc = O.hospOn || O.surgOn; const hasGst = r2((t.cgst || 0) + (t.sgst || 0) + (t.igst || 0)) > 0;
   const showRate = d.type !== "PO" && d.lines.some(l => r2(l.rate) !== r2(l.mrp)); const showLineDisc = d.lines.some(l => l.discPct);
   const rates = [...new Set(d.lines.map(l => l.gstRate))]; const gstLbl = rates.length === 1 ? ` ${n2(rates[0]).replace(/\.00$/, "")}%` : "";
-  const isPO = d.type === "PO"; const cols = [["S.No", 11, "c"], [isPO ? "Material Code" : (d.codeLabel || "DHH PID"), (isPO || d.codeLabel) ? 26 : 19, "c"], ["Product Name", 0, "l"], [isPO ? "Rate (₹)" : (d.priceLabel ? d.priceLabel + " (₹)" : "MRP (₹)"), 22, "r"]];
+  const multiGst = hasGst && rates.length > 1;   // several GST rates: show each product's GST % before the price
+  const isPO = d.type === "PO"; const cols = [["S.No", 11, "c"], [isPO ? "Material Code" : (d.codeLabel || "DHH PID"), (isPO || d.codeLabel) ? 26 : 19, "c"], ["Product Name", 0, "l"]];
+  if (multiGst) cols.push(["GST %", 12, "c"]);
+  cols.push([isPO ? "Rate (₹)" : (d.priceLabel ? d.priceLabel + " (₹)" : "MRP (₹)"), 22, "r"]);
   if (showRate) cols.push(["Rate (₹)", 21, "r"]);
   cols.push(["Quantity", 17, "c"]); if (showLineDisc) cols.push(["Disc %", 13, "r"]);
   const exG = !!d.exGst && hasGst;   // field-app quotations: last column shows the amount before GST
@@ -113,7 +122,9 @@ function buildPdf(d) {
   const fixed = cols.reduce((a, c) => a + c[1], 0); cols[2][1] = W - 2 * M - fixed;
   const body = d.lines.map((l, i) => {
     const sub = [l.batch ? "Batch " + l.batch : "", l.serial ? "S/N " + l.serial : "", l.exp ? "Exp " + l.exp : "", l.hsn ? "HSN " + l.hsn : ""].filter(Boolean).join(" · ") + (l.remarks ? "\n" + l.remarks : "");
-    const row = [i + 1, { content: (isPO ? l.mat : l.pid) || "—", styles: { fontStyle: "bold", textColor: DARK, fontSize: (isPO || d.codeLabel) ? 7 : 8.2 } }, { content: l.desc + (sub ? "\n" + sub : ""), _main: l.desc }, n2(isPO ? l.rate : l.mrp)];
+    const row = [i + 1, { content: (isPO ? l.mat : l.pid) || "—", styles: { fontStyle: "bold", textColor: DARK, fontSize: (isPO || d.codeLabel) ? 7 : 8.2 } }, { content: l.desc + (sub ? "\n" + sub : ""), _main: l.desc }];
+    if (multiGst) row.push({ content: n2(l.gstRate).replace(/\.00$/, "") + "%", styles: { fontStyle: "italic", textColor: GREY, fontSize: 7.6 } });
+    row.push(n2(isPO ? l.rate : l.mrp));
     if (showRate) row.push(n2(l.rate)); row.push(l.qty); if (showLineDisc) row.push(n2(l.discPct));
     row.push(exG ? { content: n2(l.amount ?? l.taxable), styles: { fontStyle: "bold" } } : n2(l.amount ?? l.taxable));
     if (exG) { }
@@ -138,19 +149,23 @@ function buildPdf(d) {
   if (O.hospOn) rows.push([`Less: Hospital Discount @ ${n2(O.hospPct).replace(/\.00$/, "")}%`, "− ₹ " + n2(t.hospDisc)]);
   if (O.surgOn) rows.push([`Less: Surgeon Discount @ ${n2(O.surgPct).replace(/\.00$/, "")}%`, "− ₹ " + n2(t.surgDisc)]);
   if (docDisc) rows.push(["Taxable Value", "₹ " + n2(t.taxable)]);
-  const halfR = rates.length === 1 ? ` @ ${n2(rates[0] / 2).replace(/\.00$/, "")}%` : "";
-  if (!hasGst) { } else if (d.type === "QTN" || d.type === "SO" || d.type === "PO") rows.push([`Add: GST${rates.length === 1 ? " @" + gstLbl : ""}`, "₹ " + n2(r2(t.cgst + t.sgst + t.igst))]);
-  else if (d.intra) rows.push([`Add: CGST${halfR}`, "₹ " + n2(t.cgst)], [`Add: SGST${halfR}`, "₹ " + n2(t.sgst)]);
-  else rows.push([`Add: IGST${rates.length === 1 ? " @" + gstLbl : ""}`, "₹ " + n2(t.igst)]);
+  const pc = v => n2(v).replace(/\.00$/, "") + "%";
+  const byRate = (t.byRate && t.byRate.length) ? t.byRate : (hasGst ? [{ rate: rates[0], cgst: t.cgst, sgst: t.sgst, igst: t.igst }] : []);
+  if (!hasGst) { }
+  else if (t.extraGst) rows.push([`Add: GST (${byRate.map(b => pc(b.rate)).join(" & ")}${byRate.length > 1 ? " as per product" : ""})`, "₹ " + n2(r2(t.cgst + t.sgst + t.igst))]);   // product GST in one line when GST @ 5% is added separately
+  else if (d.type === "QTN" || d.type === "SO" || d.type === "PO") for (const b of byRate) rows.push([`Add: GST @ ${pc(b.rate)}`, "₹ " + n2(r2(b.cgst + b.sgst + b.igst))]);
+  else if (d.intra) for (const b of byRate) rows.push([`Add: CGST @ ${pc(b.rate / 2)}`, "₹ " + n2(b.cgst)], [`Add: SGST @ ${pc(b.rate / 2)}`, "₹ " + n2(b.sgst)]);
+  else for (const b of byRate) rows.push([`Add: IGST @ ${pc(b.rate)}`, "₹ " + n2(b.igst)]);
+  if (t.extraGst) rows.push(["Add: GST @ 5%", "₹ " + n2(t.extraGst)]);
   if (t.roundOff) rows.push(["Round Off", "₹ " + n2(t.roundOff)]);
-  rows.push([hasGst ? "GRAND TOTAL (incl. GST)" : "GRAND TOTAL", "₹ " + n2(t.grand)]);
+  rows.push([hasGst || t.extraGst ? "GRAND TOTAL (incl. GST)" : "GRAND TOTAL", "₹ " + n2(t.grand)]);
   const startY = y;
   doc.autoTable({ startY: y, margin: { left: W - M - 85, right: M }, tableWidth: 85, theme: "grid", body: rows, styles: { font: "FreeSans", fontSize: 8.5, cellPadding: 1.8, textColor: INK, lineColor: [200, 200, 200], lineWidth: 0.2 },
     columnStyles: { 0: { cellWidth: 55, halign: "right", fontStyle: "bold", fillColor: LIGHT }, 1: { cellWidth: 30, halign: "right" } },
     didParseCell: c => { if (c.row.index === rows.length - 1) { c.cell.styles.fillColor = RED; c.cell.styles.textColor = 255; c.cell.styles.fontStyle = "bold"; c.cell.styles.fontSize = 9.5; } } });
   y = doc.lastAutoTable.finalY + 6;
   doc.setFontSize(8.5); doc.setFont("FreeSans", "bold"); setC(INK); doc.text("Amount in words:", M, y); const aw = doc.getTextWidth("Amount in words: ");
-  doc.setFont("FreeSans", "italic"); const words = doc.splitTextToSize(`Rupees ${inWords(t.grand)} Only${hasGst ? " (including GST)" : ""}`, W - 2 * M - aw); doc.text(words, M + aw, y); y += words.length * 4 + 3;
+  doc.setFont("FreeSans", "italic"); const words = doc.splitTextToSize(`Rupees ${inWords(t.grand)} Only${hasGst || t.extraGst ? " (including GST)" : ""}`, W - 2 * M - aw); doc.text(words, M + aw, y); y += words.length * 4 + 3;
   if (d.notes) { doc.setFont("FreeSans", "normal"); for (const ln of doc.splitTextToSize("Note: " + d.notes, W - 2 * M)) { doc.text(ln, M, y); y += 4; } y += 1; }
   // bank
   if (d.type === "INV" && (co.bankName || co.bankAccount)) { if (y > 250) { doc.addPage(); y = 18; } heading("BANK DETAILS", y + 1); y += 6; doc.setFont("FreeSans", "normal"); doc.setFontSize(8.5); setC(INK);

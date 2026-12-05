@@ -1,0 +1,6 @@
+{
+  "name": "d-field",
+  "private": true,
+  "description": "D Field – field sales app for Dr Han Health Care",
+  "scripts": { "test": "node --test \"tests/*.test.js\"" }
+}
