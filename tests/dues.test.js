@@ -42,3 +42,25 @@ test("D Field loads dues.js, routes the two screens and exposes the bridges", ()
   for (const v of ["dues", "qgst"]) { assert.ok(h.includes(`data-v="${v}"`)); assert.ok(h.includes(`view==="${v}"`)); }
   for (const b of ["__fieldDb", "__fieldView", "__fieldAdmin", "__fieldGquotes", "__fieldQStatus", "__fieldExecs"]) assert.ok(h.includes("window." + b + "="), b);
 });
+
+test("sales target: booked orders in the month (PO received or later), pipeline, % and amount to go", () => {
+  const at = d => Date.parse(d + "T10:00:00Z");
+  const orders = [
+    { execId: "E01", stage: "po", poDate: "2026-12-02", finalAmount: 200000 },
+    { execId: "E01", stage: "paid", poDate: "2026-11-28", finalAmount: 99999 },
+    { execId: "E01", stage: "delivered", history: [{ stage: "po", at: at("2026-12-04") }], quoteAmount: 50000 },
+    { execId: "E01", stage: "signed", quoteAmount: 70000 },
+    { execId: "E01", stage: "lost", quoteAmount: 1 },
+    { execId: "E02", stage: "po", poDate: "2026-12-03", finalAmount: 5 },
+  ];
+  const p = H.targetProgress(orders, "2026-12", "E01", 500000);
+  assert.equal(p.booked, 250000); assert.equal(p.orders, 2); assert.equal(p.pct, 50); assert.equal(p.left, 250000); assert.equal(p.pipeline, 70000);
+  assert.equal(H.targetProgress(orders, "2026-12", "E01", 0).pct, null);
+});
+
+test("dues: executives see only their customers once the office links them; admin sees all", () => {
+  const L = [{ name: "A", exec: "E01" }, { name: "B", exec: "e02" }, { name: "C" }];
+  assert.deepEqual(H.duesFor(L, "E02", false).list.map(c => c.name), ["B"]);
+  assert.equal(H.duesFor(L, "ADMIN", true).list.length, 3);
+  const none = H.duesFor([{ name: "A" }, { name: "B" }], "E01", false); assert.equal(none.assigned, false); assert.equal(none.list.length, 2);
+});
